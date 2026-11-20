@@ -80,8 +80,13 @@ function filteredItems(exceptKey = null) {
 // ---------------------------------------------------------------- 発売日での並べ替え
 // 見出し「発売開始日」をクリックするたびに 古い順 → 新しい順 → 元の並び と切り替える。
 // 発売日が入力されていないものは一番古いものとみなす（古い順では一番上、新しい順では一番下）。
-// 同じ日付は元の並びのまま
+// 同じ日付は元の並びのまま。選んだ並び順はこのブラウザに記憶し、次に開いたときも使う
+const DATE_SORT_KEY = "onsenin.list.dateSort";
 let dateSort = null;  // null（元の並び） / "asc"（古い順） / "desc"（新しい順）
+try {
+  const saved = localStorage.getItem(DATE_SORT_KEY);
+  if (saved === "asc" || saved === "desc") dateSort = saved;
+} catch { /* 読めない場合は元の並び */ }
 
 function sortByStartDate(list, order) {
   return [...list].sort((a, b) => {
@@ -90,11 +95,20 @@ function sortByStartDate(list, order) {
   });
 }
 
-$("#sort-start-date").addEventListener("click", () => {
-  dateSort = { null: "asc", asc: "desc", desc: null }[dateSort];
+function showDateSort() {
   const th = $("#sort-start-date");
   th.classList.toggle("sorted", !!dateSort);
   th.querySelector(".sort-mark").textContent = { asc: "▲", desc: "▼" }[dateSort] || "";
+}
+showDateSort();
+
+$("#sort-start-date").addEventListener("click", () => {
+  dateSort = { null: "asc", asc: "desc", desc: null }[dateSort];
+  try {
+    if (dateSort) localStorage.setItem(DATE_SORT_KEY, dateSort);
+    else localStorage.removeItem(DATE_SORT_KEY);
+  } catch { /* 記憶できなくても並べ替えはする */ }
+  showDateSort();
   render();
 });
 

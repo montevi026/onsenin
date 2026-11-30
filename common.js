@@ -110,37 +110,26 @@ const NOTICE_HTML = `
   </ul>`;
 
 // ---------------------------------------------------------------- ヘッダー右上の「最終更新」の更新履歴
-// マウスを乗せる（スマホはタップ）と表示する。新しいものを上に追記していく
-const UPDATE_HISTORY = [
-  { date: "2026/11/25", items: [
-    "湯原砂和のプチホテルゆばらリゾート御泉印を追加しました。",
-  ] },
-  { date: "2026/11/20", items: [
-    "発売日順のソートをブラウザに記憶するようにしました。次回閲覧時も同じ並び方になります。",
-    "その他既存御泉印の在庫情報が出たものを更新しました。",
-  ] },
-  { date: "2026/11/11", items: [
-    "草津結衣奈の亀の井ホテル草津湯畑御泉印を追加しました",
-  ] },
-  { date: "2026/11/9", items: [
-    "アプリとしてインストールできるようにしました。スマホ上で「ホーム画面に追加」→「インストール」を選ぶことでインストールできます。",
-  ] },
-  { date: "2026/11/8", items: [
-    "スマホでの表示方法を調整しました",
-    "越後湯沢かすみのNASPAニューオータニ御泉印を追加しました",
-  ] },
-  { date: "2026/11/2", items: [
-    "個人の取得状況を保存できるようにしました",
-    "平湯みつばの平湯温泉案内所御泉印を追加しました",
-    "阿蘇ほむらの大観荘御泉印2種を追加しました",
-  ] },
-];
+// マウスを乗せる（スマホはタップ）と表示する。新しい日付から5件まで。
+// 内容は data/update_history.json に保存し、ローカルの管理画面の「編集」から書き換える。
+// 公開サイトでは、publish.py が window.SITE.history に埋め込んだもの（新しい5件）を使う
+const HISTORY_SHOW = 5;
+let updateHistory = SITE.static ? (SITE.history || []) : [];
 
-const UPDATE_HISTORY_HTML = `
-  <dl class="history">${UPDATE_HISTORY.map((h) => `
+function updateHistoryHtml() {
+  const shown = updateHistory.slice(0, HISTORY_SHOW);
+  if (!shown.length) return `<p class="history-empty">更新履歴はまだありません</p>`;
+  return `
+  <dl class="history">${shown.map((h) => `
     <dt>${escapeHtml(h.date)}</dt>
     ${h.items.map((t) => `<dd>${escapeHtml(t)}</dd>`).join("")}`).join("")}
   </dl>`;
+}
+
+function showHistory() {
+  const el = document.getElementById("history-body");
+  if (el) el.innerHTML = updateHistoryHtml();
+}
 
 // ヘッダーに、ボタンと吹き出し（PC：マウスを乗せると開く／スマホ：タップで画面中央に開く）を置く
 function addHeaderPopover(header, { className, buttonHtml, panelHtml, label }) {
@@ -182,14 +171,91 @@ function showUpdated(updated) {
   if (!header) return;
   addHeaderPopover(header, {
     className: "updated-info", label: "更新履歴",
-    buttonHtml: `最終更新 <span id="updated-text"></span>`, panelHtml: UPDATE_HISTORY_HTML,
+    buttonHtml: `最終更新 <span id="updated-text"></span>`,
+    panelHtml: `<div id="history-body"></div>
+      <div class="history-actions admin-only"><button type="button" class="btn small" id="btn-history-edit">更新履歴を編集</button></div>`,
   });
   addHeaderPopover(header, {
     className: "notice-main", label: "注意事項", buttonHtml: "注意事項", panelHtml: NOTICE_HTML,
   });
+  showHistory();
   if (SITE.static) showUpdated(SITE.updated);
-  else fetchConfig().then((c) => showUpdated(c.lastPublished)).catch(() => showUpdated(""));
+  else {
+    fetchConfig().then((c) => showUpdated(c.lastPublished)).catch(() => showUpdated(""));
+    fetch("/api/history").then((r) => r.json()).then((d) => { updateHistory = d.history; showHistory(); })
+      .catch(() => {});
+    document.getElementById("btn-history-edit").addEventListener("click", openHistoryEditor);
+  }
 })();
+
+// ---------------------------------------------------------------- 更新履歴の編集（ローカルの管理画面のみ）
+// 日付ごとに、日付欄と内容（1行に1項目）の入力欄を並べる。保存すると新しい日付順に並び替わる
+function openHistoryEditor() {
+  let dlg = document.getElementById("history-dlg");
+  if (!dlg) {
+    dlg = document.createElement("dialog");
+    dlg.id = "history-dlg";
+    dlg.innerHTML = `
+      <form method="dialog">
+        <h2>更新履歴を編集</h2>
+        <p class="hint">内容は1行に1項目ずつ書きます。内容が空の日付は保存時に削除されます。
+          表示されるのは新しい日付から${HISTORY_SHOW}件までです（公開サイトには「公開」を押すと反映されます）。</p>
+        <button type="button" class="btn" data-add>＋ 日付を追加</button>
+        <div class="history-editor"></div>
+        <p class="error" hidden></p>
+        <div class="dlg-actions">
+          <button type="button" class="btn" data-cancel>キャンセル</button>
+          <button type="submit" class="btn primary">保存</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    const list = dlg.querySelector(".history-editor");
+    dlg.querySelector("[data-add]").addEventListener("click", () => {
+      list.prepend(historyEditorRow({ date: todayStr().replace(/-0?/g, "/"), items: [] }));
+      list.querySelector("textarea").focus();
+    });
+    dlg.querySelector("[data-cancel]").addEventListener("click", () => dlg.close());
+    list.addEventListener("click", (e) => {
+      if (e.target.dataset.remove !== undefined) e.target.closest(".history-entry").remove();
+    });
+    dlg.querySelector("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const error = dlg.querySelector(".error");
+      const history = [...list.querySelectorAll(".history-entry")].map((row) => ({
+        date: row.querySelector("input").value.trim(),
+        items: row.querySelector("textarea").value.split("\n").map((t) => t.trim()).filter(Boolean),
+      }));
+      try {
+        const res = await apiWrite("/api/history", {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ history }),
+        });
+        updateHistory = res.history;
+        showHistory();
+        dlg.close();
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+      }
+    });
+  }
+  const list = dlg.querySelector(".history-editor");
+  list.replaceChildren(...updateHistory.map(historyEditorRow));
+  dlg.querySelector(".error").hidden = true;
+  dlg.showModal();
+}
+
+function historyEditorRow(h, index) {
+  const row = document.createElement("div");
+  row.className = "history-entry";
+  row.innerHTML = `
+    <div class="history-entry-head">
+      <input value="${escapeHtml(h.date)}" placeholder="例）2026/11/30" aria-label="日付">
+      <span class="history-note">${index >= HISTORY_SHOW ? "（表示対象外：6件目以降）" : ""}</span>
+      <button type="button" class="btn small danger" data-remove>この日付を削除</button>
+    </div>
+    <textarea rows="${Math.max(2, h.items.length + 1)}" placeholder="更新内容（1行に1項目）">${escapeHtml(h.items.join("\n"))}</textarea>`;
+  return row;
+}
 
 // ---------------------------------------------------------------- 入手状況（各ユーザーのブラウザに保存）
 // 入手済みの御泉印の ID を、このブラウザの localStorage に保存する。サーバーには送らない。

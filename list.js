@@ -642,35 +642,15 @@ tbody.addEventListener("click", async (e) => {
 $("#btn-add").addEventListener("click", () => openDialog());
 
 
-// 書影の一括書き出し（管理用）：サーバーで JPG に変換して ZIP にまとめ、ダウンロードする
+// 書影の一括書き出し（管理用）：サーバーで JPG に変換して ZIP にまとめ、この PC の「ダウンロード」フォルダへ直接保存する。
+// 大きなファイルをブラウザで受け取ると、セキュリティソフトの通信検査で途中で止められる（Failed to fetch）ことがあるため
 $("#btn-export-images").addEventListener("click", async () => {
   const btn = $("#btn-export-images");
   btn.disabled = true;
   btn.textContent = "書き出し中…";
   try {
-    let res;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const pw = sessionStorage.getItem("adminPassword");
-      res = await fetch("/api/export-images.zip", { headers: pw ? { "X-Admin-Password": pw } : {} });
-      if (res.status !== 401) break;
-      const input = prompt("管理者パスワードを入力してください");
-      if (input === null) return;
-      sessionStorage.setItem("adminPassword", input);
-    }
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `書き出しに失敗しました (${res.status})`);
-    }
-    // サーバーが付けたファイル名（例：御泉印書影_20261022.zip）で保存する
-    const disposition = res.headers.get("Content-Disposition") || "";
-    const m = disposition.match(/filename\*=UTF-8''([^;]+)/i);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(await res.blob());
-    a.download = m ? decodeURIComponent(m[1]) : "御泉印書影.zip";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    const res = await apiWrite("/api/export-images", { method: "POST" });
+    alert(`書影を書き出しました。\n${res.path}`);
   } catch (err) {
     alert(err.message);
   } finally {
